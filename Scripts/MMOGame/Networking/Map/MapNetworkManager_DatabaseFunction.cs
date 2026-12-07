@@ -11,29 +11,90 @@ namespace MultiplayerARPG.MMO
     {
 #if (UNITY_EDITOR || UNITY_SERVER || !EXCLUDE_SERVER_CODES) && UNITY_STANDALONE
         /// <summary>
-        /// Load data repeatedly until it loaded
+        /// How many times a guild's storage is asked for while another request has it reserved, before this one gives up
+        /// </summary>
+        public const int LOAD_RESERVED_STORAGE_ATTEMPTS = 30;
+        /// <summary>
+        /// Milliseconds between two tries to load a storage
+        /// </summary>
+        internal int loadStorageRetryMillisecondsDelay = 100;
+
+        /// <summary>
+        /// Loads a storage's items from the database. A player's or a building's is asked for until it comes.
+        /// A guild's is reserved in the database by the request which reads it, until that request writes it back, so
+        /// that two map servers cannot change it at once. One which stays reserved is given up after
+        /// `LOAD_RESERVED_STORAGE_ATTEMPTS` tries: false, and the request which wanted it is refused.
+        /// A guild's storage which this returns true for is reserved: give it back with the update which writes it,
+        /// or with `ReleaseReservedStorage`
         /// </summary>
         /// <param name="storageId"></param>
         /// <returns></returns>
-        internal async UniTask LoadStorageRoutine(StorageId storageId)
+        internal async UniTask<bool> LoadStorageRoutine(StorageId storageId)
         {
+            bool reserves = storageId.storageType == StorageType.Guild;
             if (_loadingStorageIds.Contains(storageId))
             {
                 do { await UniTask.Delay(100); } while (_loadingStorageIds.Contains(storageId));
-                return;
+                // What the other request loaded is there for this one too. Not a guild's: that is reserved for the
+                // other request, this one takes its own turn
+                if (!reserves)
+                    return true;
             }
             _loadingStorageIds.Add(storageId);
-            DatabaseApiResult<GetStorageItemsResp> resp;
-            do
+            try
             {
-                resp = await DatabaseClient.GetStorageItemsAsync(new GetStorageItemsReq()
+                int attempts = 0;
+                while (true)
+                {
+                    DatabaseApiResult<GetStorageItemsResp> resp = await DatabaseClient.GetStorageItemsAsync(new GetStorageItemsReq()
+                    {
+                        StorageType = storageId.storageType,
+                        StorageOwnerId = storageId.storageOwnerId,
+                    });
+                    if (resp.IsSuccess)
+                    {
+                        ServerStorageHandlers.SetStorageItems(storageId, resp.Response.StorageItems);
+                        return true;
+                    }
+                    // Asking again at once, for ever, kept the request and its connection in memory and the database busy
+                    if (reserves && ++attempts >= LOAD_RESERVED_STORAGE_ATTEMPTS)
+                        return false;
+                    if (loadStorageRetryMillisecondsDelay > 0)
+                        await UniTask.Delay(loadStorageRetryMillisecondsDelay);
+                }
+            }
+            finally
+            {
+                _loadingStorageIds.TryRemove(storageId);
+            }
+        }
+
+        /// <summary>
+        /// Gives back a guild's storage which a request reserved by reading it and then did not write: puts back what
+        /// was read, here and in the database, which is what lets the reservation go. Does nothing when nothing was
+        /// reserved (`reservedStorageItems` is null)
+        /// </summary>
+        internal async UniTask ReleaseReservedStorage(StorageId storageId, List<CharacterItem> reservedStorageItems)
+        {
+            if (reservedStorageItems == null)
+                return;
+            try
+            {
+                ServerStorageHandlers.SetStorageItems(storageId, reservedStorageItems);
+                DatabaseApiResult result = await DatabaseClient.UpdateStorageItemsAsync(new UpdateStorageItemsReq()
                 {
                     StorageType = storageId.storageType,
                     StorageOwnerId = storageId.storageOwnerId,
+                    StorageItems = reservedStorageItems,
+                    DeleteStorageReservation = true,
                 });
-            } while (!resp.IsSuccess);
-            ServerStorageHandlers.SetStorageItems(storageId, resp.Response.StorageItems);
-            _loadingStorageIds.TryRemove(storageId);
+                if (result.IsError)
+                    Logging.LogError(LogTag, $"Storage [{storageId}] could not be given back, it stays reserved until the servers restart");
+            }
+            catch (System.Exception ex)
+            {
+                Logging.LogError(LogTag, $"Storage [{storageId}] could not be given back\n{ex.Message}\n{ex.StackTrace}");
+            }
         }
 #endif
 

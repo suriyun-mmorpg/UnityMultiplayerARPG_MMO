@@ -617,6 +617,18 @@ namespace MultiplayerARPG.MMO
                         databaseNetworkManager.networkPort = databaseManagerPort = currentServerConfig.databaseManagerPort.Value;
                     }
                     currentServerConfig.databaseManagerPort = databaseManagerPort;
+
+                    // Rounds of the password hash
+                    int passwordHashIterations;
+                    if (ConfigReader.ReadArgs(args, ProcessArguments.ARG_PASSWORD_HASH_ITERATIONS, out passwordHashIterations, databaseNetworkManager.passwordHashIterations))
+                    {
+                        databaseNetworkManager.passwordHashIterations = passwordHashIterations;
+                    }
+                    else if (currentServerConfig.passwordHashIterations.HasValue)
+                    {
+                        databaseNetworkManager.passwordHashIterations = passwordHashIterations = currentServerConfig.passwordHashIterations.Value;
+                    }
+                    currentServerConfig.passwordHashIterations = passwordHashIterations;
                 }
 
                 LogFileName = "Log";
