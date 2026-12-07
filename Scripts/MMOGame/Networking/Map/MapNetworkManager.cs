@@ -1236,7 +1236,7 @@ namespace MultiplayerARPG.MMO
                     if (_socialCharactersByUserId.ContainsKey(message.character.userId))
                     {
                         int socialId;
-                        ServerCharacterHandlers.MarkOnlineCharacter(message.character.userId);
+                        ServerCharacterHandlers.MarkOnlineCharacter(message.character.id);
                         socialId = message.character.partyId;
                         if (socialId > 0 && ServerPartyHandlers.TryGetParty(socialId, out PartyData party))
                         {
