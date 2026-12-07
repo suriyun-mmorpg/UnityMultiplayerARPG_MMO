@@ -345,7 +345,10 @@ namespace MultiplayerARPG.MMO
         {
             if (ServerUserHandlers.TryGetUserId(connectionId, out string userId))
             {
-                _pendingSpawnPlayerCharactersByUserId.TryRemove(userId, out _);
+                // A character entity here was kept for this user, who entered again and is leaving before taking it over
+                if (_pendingSpawnPlayerCharactersByUserId.TryRemove(userId, out IPlayerCharacterData pendingPlayerCharacter) &&
+                    pendingPlayerCharacter is BasePlayerCharacterEntity keptPlayerCharacterEntity)
+                    DespawnKeptPlayerCharacter(userId, keptPlayerCharacterEntity);
                 storageUsers.TryRemove(userId, out _);
             }
             base.UnregisterUserIdAndAccessToken(connectionId);
@@ -667,6 +670,13 @@ namespace MultiplayerARPG.MMO
             {
                 // NOTE: This may not required, but to make sure the data is updated, reload its relates data
                 await LoadPlayerCharacterEntityRelatesData(connectionId, playerCharacterEntity, userId, accessToken);
+
+                // Make sure that player does not exit before character data loaded, the character would belong to nobody
+                if (!ContainsConnectionId(connectionId))
+                {
+                    DespawnKeptPlayerCharacter(userId, playerCharacterEntity);
+                    return;
+                }
 
                 // Switch owner
                 playerCharacterEntity.SetOwnerClient(connectionId);
